@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Callable
 
 import lsdb
@@ -104,7 +105,9 @@ class PhotometricDatasetResolver:
                 "science_catalogs is required when param.hats_config is provided."
             ) from exc
 
-        output_dir = self.get_science_catalogs_output_dir(config_path)
+        output_root = self.get_science_catalogs_output_dir(config_path)
+        output_root.mkdir(parents=True, exist_ok=True)
+        output_dir = Path(mkdtemp(prefix="attempt-", dir=output_root))
         open_kwargs = self.get_open_catalog_args(selected_cols)
 
         self.logger.info(
@@ -113,6 +116,7 @@ class PhotometricDatasetResolver:
             output_dir,
         )
         config = self.load_science_catalogs_config(config_path)
+        config["output"] = {**(config.get("output") or {}), "on_existing": "error"}
         prepared = prepare_catalog(
             str(config_path),
             config=config,
