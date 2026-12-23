@@ -124,17 +124,18 @@ class PhotometricDatasetResolverTestCase(unittest.TestCase):
                 )
 
             runtime_path = temp_path / "process/science_catalogs_hats_config.yaml"
+            output_dir = Path(science_catalogs.materialize_lsdb_catalog.call_args.kwargs["output_dir"])
+            self.assertEqual(resolver.get_science_catalogs_output_dir(runtime_path), output_dir.parent)
+            self.assertTrue(output_dir.name.startswith("attempt-"))
             science_catalogs.prepare_catalog.assert_called_once_with(
                 str(runtime_path),
-                config=submitted_config,
+                config={**submitted_config, "output": {"on_existing": "error"}},
                 client="client",
-                working_dir=resolver.get_science_catalogs_output_dir(runtime_path) / "input",
+                working_dir=output_dir / "input",
             )
             science_catalogs.materialize_lsdb_catalog.assert_called_once_with(
                 prepared,
-                output_dir=str(
-                    resolver.get_science_catalogs_output_dir(runtime_path)
-                ),
+                output_dir=str(output_dir),
                 client="client",
                 columns=["objectId"],
             )
@@ -147,6 +148,41 @@ class PhotometricDatasetResolverTestCase(unittest.TestCase):
                 ("opened-catalog", str(generated_path)),
                 result,
             )
+
+    def test_reexecution_does_not_reuse_previous_photometric_output(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            config = {
+                "input": {
+                    "catalog_path": str(root / "catalog"),
+                    "spatial_filter": {"type": "named_field", "name": "DDF COSMOS"},
+                },
+                "output": {"on_existing": "reuse"},
+            }
+            resolver = self.create_resolver(
+                dataset_path=root, cwd=root / "process", param={"hats_config": config}
+            )
+            science_catalogs = types.ModuleType("science_catalogs")
+            science_catalogs.prepare_catalog = mock.Mock()
+            science_catalogs.materialize_lsdb_catalog = mock.Mock(return_value={"path": "generated"})
+            with (
+                mock.patch.dict(sys.modules, {"science_catalogs": science_catalogs}),
+                mock.patch.object(sys.modules["lsdb"], "open_catalog", create=True),
+            ):
+                resolver.resolve(client="client", selected_cols=[])
+                config["input"]["spatial_filter"] = {"type": "tract", "values": [3828]}
+                resolver.resolve(client="client", selected_cols=[])
+
+            first, second = science_catalogs.materialize_lsdb_catalog.call_args_list
+            self.assertNotEqual(first.kwargs["output_dir"], second.kwargs["output_dir"])
+            self.assertTrue(Path(first.kwargs["output_dir"]).is_dir())
+            first, second = science_catalogs.prepare_catalog.call_args_list
+            self.assertEqual(first.args[0], second.args[0])
+            self.assertEqual("named_field", first.kwargs["config"]["input"]["spatial_filter"]["type"])
+            self.assertEqual("tract", second.kwargs["config"]["input"]["spatial_filter"]["type"])
+            for call in (first, second):
+                self.assertEqual("error", call.kwargs["config"]["output"]["on_existing"])
+            self.assertEqual("reuse", config["output"]["on_existing"])
 
     def test_failed_materialization_preserves_intermediate(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -203,11 +239,11 @@ class PhotometricDatasetResolverTestCase(unittest.TestCase):
                 resolver.resolve(client="client", selected_cols=[])
 
             runtime_path = temp_path / "process/science_catalogs_hats_config.yaml"
+            output_dir = Path(science_catalogs.materialize_lsdb_catalog.call_args.kwargs["output_dir"])
+            self.assertEqual(resolver.get_science_catalogs_output_dir(runtime_path), output_dir.parent)
             science_catalogs.materialize_lsdb_catalog.assert_called_once_with(
                 prepared,
-                output_dir=str(
-                    resolver.get_science_catalogs_output_dir(runtime_path)
-                ),
+                output_dir=str(output_dir),
                 client="client",
                 columns="all",
             )
