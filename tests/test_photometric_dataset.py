@@ -103,9 +103,8 @@ class PhotometricDatasetResolverTestCase(unittest.TestCase):
                 param={"hats_config": submitted_config},
             )
             science_catalogs = types.ModuleType("science_catalogs")
-            science_catalogs.prepare_catalog = mock.Mock(
-                return_value="prepared-catalog"
-            )
+            prepared = mock.Mock()
+            science_catalogs.prepare_catalog = mock.Mock(return_value=prepared)
             science_catalogs.materialize_lsdb_catalog = mock.Mock(
                 return_value={"path": str(generated_path)}
             )
@@ -129,15 +128,17 @@ class PhotometricDatasetResolverTestCase(unittest.TestCase):
                 str(runtime_path),
                 config=submitted_config,
                 client="client",
+                working_dir=resolver.get_science_catalogs_output_dir(runtime_path) / "input",
             )
             science_catalogs.materialize_lsdb_catalog.assert_called_once_with(
-                "prepared-catalog",
+                prepared,
                 output_dir=str(
                     resolver.get_science_catalogs_output_dir(runtime_path)
                 ),
                 client="client",
                 columns=["objectId"],
             )
+            prepared.close.assert_called_once_with()
             open_catalog.assert_called_once_with(
                 str(generated_path),
                 columns=["objectId"],
@@ -146,6 +147,28 @@ class PhotometricDatasetResolverTestCase(unittest.TestCase):
                 ("opened-catalog", str(generated_path)),
                 result,
             )
+
+    def test_failed_materialization_preserves_intermediate(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            config = {"input": {"catalog_path": str(root / "catalog")}}
+            resolver = self.create_resolver(
+                dataset_path=root, cwd=root / "process", param={"hats_config": config}
+            )
+            prepared = mock.Mock()
+            prepared.prepared_input = types.SimpleNamespace(
+                temporary=True, temporary_dir=root / "intermediate"
+            )
+            science_catalogs = types.ModuleType("science_catalogs")
+            science_catalogs.prepare_catalog = mock.Mock(return_value=prepared)
+            science_catalogs.materialize_lsdb_catalog = mock.Mock(
+                side_effect=RuntimeError("write failed")
+            )
+            with mock.patch.dict(sys.modules, {"science_catalogs": science_catalogs}):
+                with self.assertRaisesRegex(RuntimeError, "write failed") as caught:
+                    resolver.resolve(client="client", selected_cols=[])
+            prepared.close.assert_not_called()
+            self.assertIn(str(root / "intermediate"), caught.exception.__notes__[0])
 
     def test_empty_selected_cols_loads_all_materialized_catalog_columns(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -162,9 +185,8 @@ class PhotometricDatasetResolverTestCase(unittest.TestCase):
                 param={"hats_config": submitted_config},
             )
             science_catalogs = types.ModuleType("science_catalogs")
-            science_catalogs.prepare_catalog = mock.Mock(
-                return_value="prepared-catalog"
-            )
+            prepared = mock.Mock()
+            science_catalogs.prepare_catalog = mock.Mock(return_value=prepared)
             science_catalogs.materialize_lsdb_catalog = mock.Mock(
                 return_value={"path": str(generated_path)}
             )
@@ -182,7 +204,7 @@ class PhotometricDatasetResolverTestCase(unittest.TestCase):
 
             runtime_path = temp_path / "process/science_catalogs_hats_config.yaml"
             science_catalogs.materialize_lsdb_catalog.assert_called_once_with(
-                "prepared-catalog",
+                prepared,
                 output_dir=str(
                     resolver.get_science_catalogs_output_dir(runtime_path)
                 ),
@@ -210,9 +232,8 @@ class PhotometricDatasetResolverTestCase(unittest.TestCase):
                 param={"hats_config": submitted_config},
             )
             science_catalogs = types.ModuleType("science_catalogs")
-            science_catalogs.prepare_catalog = mock.Mock(
-                return_value="prepared-catalog"
-            )
+            prepared = mock.Mock()
+            science_catalogs.prepare_catalog = mock.Mock(return_value=prepared)
             science_catalogs.materialize_lsdb_catalog = mock.Mock(
                 return_value={"path": str(generated_path)}
             )
