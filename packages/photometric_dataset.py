@@ -113,13 +113,26 @@ class PhotometricDatasetResolver:
             output_dir,
         )
         config = self.load_science_catalogs_config(config_path)
-        prepared = prepare_catalog(str(config_path), config=config, client=client)
-        result = materialize_lsdb_catalog(
-            prepared,
-            output_dir=str(output_dir),
+        prepared = prepare_catalog(
+            str(config_path),
+            config=config,
             client=client,
-            **open_kwargs,
+            working_dir=output_dir / "input",
         )
+        try:
+            result = materialize_lsdb_catalog(
+                prepared,
+                output_dir=str(output_dir),
+                client=client,
+                **open_kwargs,
+            )
+        except BaseException as exc:
+            if prepared.prepared_input is not None and prepared.prepared_input.temporary:
+                exc.add_note(
+                    f"HATS intermediate preserved at {prepared.prepared_input.temporary_dir}"
+                )
+            raise
+        prepared.close()
         margin_threshold = self.get_configured_margin_threshold(config)
         self.ensure_default_margin_metadata(result["path"], margin_threshold)
         self.logger.info("science_catalogs generated HATS dataset at: %s", result["path"])
